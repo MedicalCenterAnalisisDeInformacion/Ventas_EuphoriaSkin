@@ -6,10 +6,10 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 from datetime import date, timedelta
-EXCEL_PATH  = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/04-12-2026/Dataset.xlsx"
-OUTPUT_PATH = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/04-12-2026/index.html"
+EXCEL_PATH  = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/11-12-2026/Dataset.xlsx"
+OUTPUT_PATH = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/11-12-2026/index.html"
 BOL_EXCLUIR = ["BOLEUCH", "BOLEUGDE", "BOLEUMIN"]
-FECHA_BASE  = date(2026, 12, 4)
+FECHA_BASE  = date(2026, 12, 11)
 ES_CIERRE_MES = False
 CLAVE_SUC_SIN_TICKETS = [300]
 LOGO_PATH = r"C:\Users\adelarosa\Documents\Reportes\Dashboards\DashboardVentasDiarias_Euphoria\Logos\logo.png"
