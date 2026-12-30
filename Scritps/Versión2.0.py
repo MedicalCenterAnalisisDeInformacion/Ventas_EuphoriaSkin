@@ -6,10 +6,10 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 from datetime import date, timedelta
-EXCEL_PATH  = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/14-12-2026/Dataset.xlsx"
-OUTPUT_PATH = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/14-12-2026/index.html"
+EXCEL_PATH  = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/30-12-2026/Dataset.xlsx"
+OUTPUT_PATH = r"C:/Users/adelarosa/Documents/Reportes/Dashboards/DashboardVentasDiarias_Euphoria/12_Diciembre/30-12-2026/index.html"
 BOL_EXCLUIR = ["BOLEUCH", "BOLEUGDE", "BOLEUMIN"]
-FECHA_BASE  = date(2026, 12, 14)
+FECHA_BASE  = date(2026, 12, 30)
 ES_CIERRE_MES = False
 CLAVE_SUC_SIN_TICKETS = [300]
 CLAVES_FUERA_DE_TOTAL = [300, 3000]
@@ -62,6 +62,47 @@ def _cargar_imagen_b64(path: str) -> str:
         print(f"⚠️  No se encontró el logo en {path}; se omite del header.")
         return ""
     return base64.b64encode(p.read_bytes()).decode("utf-8")
+def _numero_compacto(v):
+    """float entero -> int (22701.0 -> 22701) para no escribir decimales inútiles."""
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v
+def _json_compacto(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+def empaquetar_tabla(df, dimensiones, medidas) -> str:
+    """Serializa un DataFrame por columnas: cada texto repetido (sucursal,
+    período, línea...) se guarda una sola vez en un catálogo y las filas sólo
+    llevan su índice. En el navegador lo revierte desempaquetar()."""
+    catalogos, columnas = {}, {}
+    for c in dimensiones:
+        codigos, unicos = pd.factorize(df[c])
+        catalogos[c] = pd.Index(unicos).tolist()
+        columnas[c]  = codigos.tolist()
+    for c in medidas:
+        columnas[c] = [_numero_compacto(v) for v in df[c].tolist()]
+    return _json_compacto({"n": len(df), "catalogos": catalogos, "columnas": columnas})
+def empaquetar_top_articulos(df) -> str:
+    """Formato compacto para Top Artículos (la tabla más pesada). Código,
+    descripción y fabricante se escriben una vez por artículo, seguidos de una
+    lista plana con sus ventas en grupos de 5 valores:
+    [sucursal, período, unidades, ventas, utilidad, sucursal, período, ...]"""
+    cod_suc, sucursales = pd.factorize(df["NombreSucursal"])
+    cod_per, periodos   = pd.factorize(df["PeriodoLabel"])
+    articulos, indice = [], {}
+    for art, desc, fab, s, p, u, v, ut in zip(
+        df["Artículo"].tolist(), df["Descripción"].tolist(), df["Fabricante"].tolist(),
+        cod_suc.tolist(), cod_per.tolist(),
+        df["unidades"].tolist(), df["ventas"].tolist(), df["utilidad"].tolist(),
+    ):
+        clave = (art, desc, fab)
+        if clave not in indice:
+            indice[clave] = len(articulos)
+            articulos.append([art, desc, fab, []])
+        articulos[indice[clave]][3].extend(
+            (s, p, _numero_compacto(u), _numero_compacto(v), _numero_compacto(ut))
+        )
+    return _json_compacto({"sucursales": pd.Index(sucursales).tolist(),
+                           "periodos": pd.Index(periodos).tolist(), "articulos": articulos})
 def formatear_fechas(base: date, es_cierre: bool = False):
     ultimo_dia_dato = base if es_cierre else base - timedelta(days=1)
     fecha_reporte = f"{base.day} de {MESES_ES[base.month-1].capitalize()} de {base.year}"
@@ -567,9 +608,9 @@ def generar_html(agg, linea_agg, historico_agg, top_art_agg, lineas_cat_agg, fab
     data_json         = json.dumps(agg.to_dict("records"),           ensure_ascii=False)
     linea_json        = json.dumps(linea_agg.to_dict("records"),     ensure_ascii=False)
     historico_json    = json.dumps(historico_agg.to_dict("records"), ensure_ascii=False)
-    top_art_json      = json.dumps(top_art_agg.to_dict("records"),   ensure_ascii=False)
-    lineas_cat_json   = json.dumps(lineas_cat_agg.to_dict("records"),ensure_ascii=False)
-    fabricantes_json  = json.dumps(fabricantes_agg.to_dict("records"),ensure_ascii=False)
+    top_art_json      = empaquetar_top_articulos(top_art_agg)
+    lineas_cat_json   = empaquetar_tabla(lineas_cat_agg, ["Línea","Categoría","NombreSucursal","PeriodoLabel"], ["unidades","ventas","utilidad"])
+    fabricantes_json  = empaquetar_tabla(fabricantes_agg, ["Fabricante","NombreSucursal","PeriodoLabel"], ["unidades","ventas","utilidad"])
     presupuesto_json  = json.dumps(presupuesto_agg.to_dict("records"),ensure_ascii=False)
     sucursales_json   = json.dumps(lista_sucursales,                  ensure_ascii=False)
     current_period_json = json.dumps(current_period_label,            ensure_ascii=False)
@@ -1101,12 +1142,24 @@ __TABS_CONTENT_EXTRA__
 </footer>
 <script>
 document.addEventListener("DOMContentLoaded", function() {
+    // Revierte empaquetar_tabla() del generador: catálogos + columnas -> filas.
+    function desempaquetar(t){
+        const dims = Object.keys(t.catalogos), cols = Object.keys(t.columnas);
+        const filas = new Array(t.n);
+        for(let i=0; i<t.n; i++){
+            const f = {};
+            for(const c of cols) f[c] = t.columnas[c][i];
+            for(const c of dims) f[c] = t.catalogos[c][f[c]];
+            filas[i] = f;
+        }
+        return filas;
+    }
     const RAW         = __DATA_JSON__;
     const LINEAS      = __LINEA_JSON__;
     const HISTORICO   = __HISTORICO_JSON__;
     const TOP_ART     = __TOP_ART_JSON__;
-    const LINEAS_CAT  = __LINEAS_CAT_JSON__;
-    const FABRICANTES = __FABRICANTES_JSON__;
+    const LINEAS_CAT  = desempaquetar(__LINEAS_CAT_JSON__);
+    const FABRICANTES = desempaquetar(__FABRICANTES_JSON__);
     const PRESUPUESTO = __PRESUPUESTO_JSON__;
     const SUCS        = __SUCURSALES_JSON__;
     const PERIODOS    = __PERIODOS_JSON__;
@@ -1466,10 +1519,25 @@ document.addEventListener("DOMContentLoaded", function() {
             active.has(r.NombreSucursal) && activeMeses.has(r.PeriodoLabel)
         );
     }
-    function getFilteredTopArt()    {
-        return TOP_ART.filter(r =>
-            active.has(r.NombreSucursal) && activeMeses.has(r.PeriodoLabel)
-        );
+    // Suma TOP_ART por artículo según la selección, leyendo directamente el
+    // formato compacto (sin crear un objeto por fila, para cuidar la memoria
+    // del teléfono). Ver empaquetar_top_articulos() en el generador.
+    function aggTopArticulos()      {
+        const sucOk = TOP_ART.sucursales.map(s => active.has(s));
+        const perOk = TOP_ART.periodos.map(p => activeMeses.has(p));
+        const artMap = {};
+        for(const [art, desc, fab, v] of TOP_ART.articulos){
+            for(let i=0; i<v.length; i+=5){
+                if(!sucOk[v[i]] || !perOk[v[i+1]]) continue;
+                const a = artMap[art] || (artMap[art] = {
+                    Artículo:art, Descripción:desc, Fabricante:fab, unidades:0, ventas:0, utilidad:0
+                });
+                a.unidades += v[i+2];
+                a.ventas   += v[i+3];
+                a.utilidad += v[i+4];
+            }
+        }
+        return Object.values(artMap);
     }
     function getFilteredLineasCat() {
         return LINEAS_CAT.filter(r =>
@@ -2339,8 +2407,8 @@ document.addEventListener("DOMContentLoaded", function() {
     }
     function updateTopArticulos(){
         dc('bubble');
-        const filtered = getFilteredTopArt();
-        if(!filtered.length){
+        const articulos = aggTopArticulos();
+        if(!articulos.length){
             document.getElementById('tabla-top').innerHTML =
                 '<tr><td colspan="7" class="empty">Selecciona sucursales y meses para ver el ranking.</td></tr>';
             ['tk-uni','tk-ventas','tk-margen'].forEach(id => {
@@ -2349,21 +2417,7 @@ document.addEventListener("DOMContentLoaded", function() {
             fitTables();
             return;
         }
-        const artMap = {};
-        filtered.forEach(r => {
-            if(!artMap[r.Artículo]) artMap[r.Artículo] = {
-                Artículo:    r.Artículo,
-                Descripción: r.Descripción,
-                Fabricante:  r.Fabricante,
-                unidades: 0,
-                ventas:   0,
-                utilidad: 0,
-            };
-            artMap[r.Artículo].unidades += r.unidades;
-            artMap[r.Artículo].ventas   += r.ventas;
-            artMap[r.Artículo].utilidad += r.utilidad;
-        });
-        const top10 = Object.values(artMap)
+        const top10 = articulos
             .sort((a,b) => b.unidades - a.unidades)
             .slice(0, 10);
         const histFiltrado    = getFilteredHist();
